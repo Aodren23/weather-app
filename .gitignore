@@ -30,3 +30,8 @@ Thumbs.db
 *.csv
 *.json
 data/
+
+# Streamlit
+.streamlit/
+.cache/
+.cache.sqlite
