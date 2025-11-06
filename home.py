@@ -37,7 +37,6 @@ def show_home():
     current_temperature = current.Variables(0).Value()
 
     # ----------------------------------- SECTION 2 -----------------------------------
-
     # Body
     with st.container(border=True):
 
@@ -87,7 +86,6 @@ def show_home():
             st.text("Stay ahead of the weather with accurate forecasts.")
             
     # ----------------------------------- SECTION 3 -----------------------------------
-
     st.divider() 
     with st.container(border=True):
         col3, col4 = st.columns([1, 3], vertical_alignment="center")
