@@ -1,27 +1,26 @@
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
-
-import datetime
-
 import openmeteo_requests
 import requests_cache
 from retry_requests import retry
-
+from datetime import datetime, timedelta, timezone
+from datetime import datetime
+import pytz
 
 def show_home():
 
+    # ----------------------------------- SECTION 1 -----------------------------------
     # Title
     with st.container():
         st.title("Deuterium")
 
-    # Setup the Open-Meteo API client with cache and retry on error
+    # ----------------------------------- API SETUP -----------------------------------
+    # Open-Meteo API client Setup
     cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
     retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
     openmeteo = openmeteo_requests.Client(session=retry_session)
 
-    # Make sure all required weather variables are listed here
-    # The order of variables in hourly or daily is important to assign them correctly below
     url = "https://api.open-meteo.com/v1/forecast"
     params = {
         "latitude": -4.26,
@@ -31,55 +30,20 @@ def show_home():
         "timezone": "auto"
     }
     responses = openmeteo.weather_api(url, params=params)
-
-    # Process first location. Add a for-loop for multiple locations or weather models
     response = responses[0]
-    print(f"Coordinates {response.Latitude()}°N {response.Longitude()}°E")
-    print(f"Elevation {response.Elevation()} m asl")
-    print(f"Timezone {response.Timezone()} {response.TimezoneAbbreviation()}")
-    print(f"Timezone difference to GMT+0 {response.UtcOffsetSeconds()} s")
-
-    # Current values. The order of variables needs to be the same as requested.
+   
+    # Current values
     current = response.Current()
-
     current_temperature = current.Variables(0).Value()
 
-    current_is_day = current.Variables(1).Value()
-
-    current_rain = current.Variables(2).Value()
-
-    
-
-    # print(f"Current time {current.Time()}")
-
-    # print(f"Current temperature_2m {current_temperature_2m}")
-    # print(f"Current is_day {current_is_day}")
-    # print(f"Current rain {current_rain}")
-    # Process hourly data. The order of variables needs to be the same as requested.
-    hourly = response.Hourly()
-    hourly_temperature = hourly.Variables(0).ValuesAsNumpy()
-
-    hourly_data = {"date": pd.date_range(
-        start=pd.to_datetime(hourly.Time(), unit="s", utc=True),
-        end=pd.to_datetime(hourly.TimeEnd(), unit="s", utc=True),
-        freq=pd.Timedelta(seconds=hourly.Interval()),
-        inclusive="left"
-    )}
-
-    hourly_data["temperature"] = hourly_temperature
-
-    hourly_dataframe = pd.DataFrame(data=hourly_data)
-    print(hourly_dataframe)
-
+    # ----------------------------------- SECTION 2 -----------------------------------
 
     # Body
     with st.container(border=True):
 
         col1, col2 = st.columns([3, 1], vertical_alignment="center")
-
         animation_url = '''https://my.spline.design/rain-47b37a346f3d812f302028e764ef8ffe/'''
         
-
         with col1:
             # components.iframe("https://my.spline.design/rain-47b37a346f3d812f302028e764ef8ffe/", 
             # height=400)
@@ -95,21 +59,34 @@ def show_home():
             )
 
         with col2:
-            # st.subheader("Brazzaville")
-            st.text("Brazzaville")
+            st.subheader("Brazzaville")
 
+            brazzaville_time = datetime.now(timezone(timedelta(hours=1)))
+
+            # Split into date and time
+            date_part = brazzaville_time.date()
+            time_part = brazzaville_time.time()
+
+            # Display
+            date_str = brazzaville_time.strftime("%Y-%m-%d")
+            time_str = brazzaville_time.strftime("%H:%M")
+
+            st.text(date_str + "  /  " + time_str)
+           
             with st.container(border=True):
                 st.metric(
                         label="Current temperature",
                         value= f"{current_temperature:.1f}°C",
                         # delta= delta
                     )   
-            st.divider()         
+            st.divider()
+
             st.text("🌤️ Welcome to Deuterium! ")
             st.divider()
+
             st.text("Stay ahead of the weather with accurate forecasts.")
-            st.divider()
-            st.text("Whether it's sunshine or storms, we've got you covered! ☔❄️")
+            
+    # ----------------------------------- SECTION 3 -----------------------------------
 
     st.divider() 
     with st.container(border=True):
@@ -157,248 +134,7 @@ def show_home():
 
         with col8:
             text3 = '''Start predicting rainfall now! 
-            Just choose a city and click "Get Rain Prediction" to see the forecast. 🌍
+            Just choose a city and click "Get Rain Prediction" to see the forecast. 
             Head over to the predict page for a forcast.'''
 
             st.markdown(text3)
-            
-
-    # ///////////////////////////////////////////////////////////////////////////////
-
-
-
-
-    # # Setup the Open-Meteo API client with cache and retry on error
-    # cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
-    # retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
-    # openmeteo = openmeteo_requests.Client(session=retry_session)
-
-    # # Make sure all required weather variables are listed here
-    # # The order of variables in hourly or daily is important to assign them correctly below
-    # url = "https://api.open-meteo.com/v1/forecast"
-    # params = {
-    #     "latitude": -4.26,
-    #     "longitude": 15.28,
-    #     "current": ["temperature_2m", "is_day", "rain"],
-    #     "hourly": "temperature_2m",
-    #     "timezone": "auto"
-    # }
-    # responses = openmeteo.weather_api(url, params=params)
-
-    # # Process first location. Add a for-loop for multiple locations or weather models
-    # response = responses[0]
-    # print(f"Coordinates {response.Latitude()}°N {response.Longitude()}°E")
-    # print(f"Elevation {response.Elevation()} m asl")
-    # print(f"Timezone {response.Timezone()} {response.TimezoneAbbreviation()}")
-    # print(f"Timezone difference to GMT+0 {response.UtcOffsetSeconds()} s")
-
-    # # Current values. The order of variables needs to be the same as requested.
-    # current = response.Current()
-
-    # current_temperature_2m = current.Variables(0).Value()
-
-    # current_is_day = current.Variables(1).Value()
-
-    # current_rain = current.Variables(2).Value()
-
-    
-
-    # print(f"Current time {current.Time()}")
-
-    # print(f"Current temperature_2m {current_temperature_2m}")
-    # print(f"Current is_day {current_is_day}")
-    # print(f"Current rain {current_rain}")
-    # # Process hourly data. The order of variables needs to be the same as requested.
-    # hourly = response.Hourly()
-    # hourly_temperature_2m = hourly.Variables(0).ValuesAsNumpy()
-
-    # hourly_data = {"date": pd.date_range(
-    #     start=pd.to_datetime(hourly.Time(), unit="s", utc=True),
-    #     end=pd.to_datetime(hourly.TimeEnd(), unit="s", utc=True),
-    #     freq=pd.Timedelta(seconds=hourly.Interval()),
-    #     inclusive="left"
-    # )}
-
-    # hourly_data["temperature_2m"] = hourly_temperature_2m
-
-    # hourly_dataframe = pd.DataFrame(data=hourly_data)
-    # print(hourly_dataframe)
-
-
-
-
-    # ///////////////////////////////////////////////////////////////////////////////
-
-
-
-    # # Set up caching and retry session
-    # cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
-    # retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
-    # openmeteo = openmeteo_requests.Client(session=retry_session)
-
-    # # Define location
-    # latitude = -4.26
-    # longitude = 15.28
-    # url = "https://api.open-meteo.com/v1/forecast"
-
-    # # Get current UTC time and one hour prior
-    # current_time = datetime.datetime.utcnow().replace(minute=0, second=0, microsecond=0)
-    # one_hour_prior = current_time - datetime.timedelta(hours=1)
-
-    # # Format timestamps
-    # current_time_str = current_time.strftime("%Y-%m-%dT%H:00")
-    # one_hour_prior_str = one_hour_prior.strftime("%Y-%m-%dT%H:00")
-
-    # # API request parameters
-    # params = {
-    #     "latitude": latitude,
-    #     "longitude": longitude,
-    #     "current": ["temperature_2m", "is_day", "rain"],
-    #     "hourly": ["temperature_2m", "rain"],
-    #     "timezone": "UTC"
-    # }
-
-    # # Fetch weather data
-    # responses = openmeteo.weather_api(url, params=params)
-    # response = responses[0]
-
-    # # Extract current weather data
-    # current = response.Current()
-    # current_temperature = current.Variables(0).Value()
-    # current_is_day = current.Variables(1).Value()
-    # current_rain = current.Variables(2).Value()
-
-    # # Extract hourly data
-    # hourly = response.Hourly()
-    # time_series = hourly.Time()  # List of timestamps
-    # temperature_series = hourly.Variables(0).Values()  # Temperature list
-    # rain_series = hourly.Variables(1).Values()  # Rain list
-
-    # # Find index for one-hour-prior data
-    # try:
-    #     prior_index = time_series.index(one_hour_prior_str)
-    #     prior_temperature = temperature_series[prior_index]
-    #     prior_rain = rain_series[prior_index]
-    # except ValueError:
-    #     prior_temperature = None
-    #     prior_rain = None
-
-    # # Print results
-    # print(f"Coordinates: {response.Latitude()}°N {response.Longitude()}°E")
-    # print(f"Elevation: {response.Elevation()} m")
-    # print(f"Timezone: {response.Timezone()} ({response.TimezoneAbbreviation()})")
-    # print(f"UTC Offset: {response.UtcOffsetSeconds()} s\n")
-
-    # print("🌡️ **Current Weather:**")
-    # print(f"Temperature: {current_temperature}°C")
-    # print(f"Is Daytime: {'Yes' if current_is_day else 'No'}")
-    # print(f"Rain: {current_rain} mm\n")
-
-    # print("🌡️ **Weather 1 Hour Ago:**")
-    # if prior_temperature is not None:
-    #     print(f"Temperature: {prior_temperature}°C")
-    #     print(f"Rain: {prior_rain} mm")
-    # else:
-    #     print("No data available for the previous hour.")
-
-
-
-
-    # ///////////////////////////////////////////////////////////////////////////////
-
-
-
-#     import datetime
-# import requests_cache
-# import openmeteo_requests
-# from retry_requests import retry
-
-    # import datetime
-    # import requests_cache
-    # import openmeteo_requests
-    # from retry_requests import retry
-
-    # # Set up caching and retry session
-    # cache_session = requests_cache.CachedSession('.cache', expire_after=3600)
-    # retry_session = retry(cache_session, retries=5, backoff_factor=0.2)
-    # openmeteo = openmeteo_requests.Client(session=retry_session)
-
-    # # Define location
-    # latitude = -4.26
-    # longitude = 15.28
-    # url = "https://api.open-meteo.com/v1/forecast"
-
-    # # Get current UTC time and one hour prior
-    # current_time = datetime.datetime.utcnow().replace(minute=0, second=0, microsecond=0)
-    # one_hour_prior = current_time - datetime.timedelta(hours=1)
-
-    # # Format timestamps
-    # current_time_str = current_time.strftime("%Y-%m-%dT%H:00")
-    # one_hour_prior_str = one_hour_prior.strftime("%Y-%m-%dT%H:00")
-
-    # # API request parameters
-    # params = {
-    #     "latitude": latitude,
-    #     "longitude": longitude,
-    #     "current": ["temperature_2m", "is_day", "rain"],
-    #     "hourly": ["temperature_2m", "rain"],
-    #     "timezone": "UTC"
-    # }
-
-    # # Fetch weather data
-    # responses = openmeteo.weather_api(url, params=params)
-    # response = responses[0]
-
-    # # Extract current weather data
-    # current = response.Current()
-    # current_temperature = current.Variables(0).Value()
-    # current_is_day = current.Variables(1).Value()
-    # current_rain = current.Variables(2).Value()
-
-    # # Extract hourly data
-    # hourly = response.Hourly()
-    # time_series = hourly.Time()  # List of timestamps
-    # temperature_series = hourly.Variables(0).Values(0)  # Corrected to access temperature values
-    # rain_series = hourly.Variables(1).Values(0)  # Corrected to access rain values
-
-    # # Ensure time_series is a list of timestamps and perform index search
-    # if isinstance(time_series, list):
-    #     try:
-    #         prior_index = time_series.index(one_hour_prior_str)
-    #         prior_temperature = temperature_series[prior_index]
-    #         prior_rain = rain_series[prior_index]
-    #     except ValueError:
-    #         prior_temperature = None
-    #         prior_rain = None
-    # else:
-    #     prior_temperature = None
-    #     prior_rain = None
-
-
-    # delta = current_temperature - prior_temperature
-
-    # print(prior_temperature)
-
-    # Print results
-    # print(f"Coordinates: {response.Latitude()}°N {response.Longitude()}°E")
-    # print(f"Elevation: {response.Elevation()} m")
-    # print(f"Timezone: {response.Timezone()} ({response.TimezoneAbbreviation()})")
-    # print(f"UTC Offset: {response.UtcOffsetSeconds()} s\n")
-
-    # print("🌡️ **Current Weather:**")
-    # print(f"Temperature: {current_temperature}°C")
-    # print(f"Is Daytime: {'Yes' if current_is_day else 'No'}")
-    # print(f"Rain: {current_rain} mm\n")
-
-    # print("🌡️ **Weather 1 Hour Ago:**")
-    # if prior_temperature is not None:
-    #     print(f"Temperature: {prior_temperature}°C")
-    #     print(f"Rain: {prior_rain} mm")
-    # else:
-    #     print("No data available for the previous hour.")
-
-    #     import requests
-    # import pandas as pd
-
-    # Define city coordinates
-    
