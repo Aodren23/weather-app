@@ -8,6 +8,8 @@ from datetime import datetime, timedelta, timezone
 from datetime import datetime
 import pytz
 
+# st.set_page_config(page_title="Deuterium", layout="wide")
+
 def show_home():
 
     # ----------------------------------- SECTION 1 -----------------------------------
