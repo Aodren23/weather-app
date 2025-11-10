@@ -362,12 +362,11 @@ import pickle
 from datetime import datetime, timedelta, timezone
 from sklearn.preprocessing import StandardScaler # Import StandardScaler
 
-import streamlit as st
 import torch
 import torch.nn as nn
-import pandas as pd
-import numpy as np
-from sklearn.preprocessing import StandardScaler
+
+import os
+import joblib
 
 
 def show_predict():
@@ -377,73 +376,6 @@ def show_predict():
         "Pointe-Noire": {"latitude": -4.7692, "longitude": 11.8664},
         "Dolisie": {"latitude": -4.1991, "longitude": 12.6675}
     }
-
-
-
-
-# /////////////////////////////////////  LOAD MODELS //////////////////////////////////////////////////////
-
-    # LSTM Classifier Definition
-    # --------------------------------------------------------
-    class LSTMClassifier(nn.Module):
-        def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2):
-            super().__init__()
-            self.lstm = nn.LSTM(input_size, hidden_size, num_layers=num_layers, batch_first=True)
-            self.dropout = nn.Dropout(dropout)
-            self.fc = nn.Linear(hidden_size, 1)
-
-        def forward(self, x):
-            out, (hn, cn) = self.lstm(x)
-            last_hidden = out[:, -1, :]
-            out = self.dropout(last_hidden)
-            out = self.fc(out)
-            return out, last_hidden
-
-    # Regression Head (Linear)
-    # --------------------------------------------------------
-    class LinearRegressionHead(nn.Module):
-        def __init__(self, input_dim):
-            super().__init__()
-            self.fc = nn.Linear(input_dim, 1)
-        def forward(self, x):
-            return self.fc(x)
-
-    # Scaler
-    # --------------------------------------------------------
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-
-    # Load LSTM classifier
-    # --------------------------------------------------------
-    best_params = {"hidden_size": 64, "num_layers": 2, "dropout": 0.2, "seq_len": 24}
-    seq_len = best_params["seq_len"]
-    NUM_FEATURES = 10  # set this to the number of features in your city dataframe
-
-    cls_model = LSTMClassifier(
-        input_size=NUM_FEATURES,
-        hidden_size=best_params["hidden_size"],
-        num_layers=best_params["num_layers"],
-        dropout=best_params["dropout"]
-    )
-    # cls_model.load_state_dict(torch.load("lstm_classifier.pth", map_location=device))
-    # cls_model.to(device)
-    # cls_model.eval()
-
-    # Load regression head
-    reg_model = LinearRegressionHead(input_dim=best_params["hidden_size"])
-    # reg_model.load_state_dict(torch.load("linear_regression_head.pth", map_location=device))
-    reg_model.to(device)
-    reg_model.eval()
-
-    # Load scaler (must match training)
-    scaler = StandardScaler()  # replace with your fitted scaler if you saved it
-
-    # Set threshold (from training)
-    best_threshold = 0.47  # Replace with your actual threshold
-# ///////////////////////////////////////////////////////////////////////////////////////////
-
-
-
-
 
 
 # /////////////////////////////////////  FETCH DATA //////////////////////////////////////////////////////
@@ -468,7 +400,10 @@ def show_predict():
             return response.json()["hourly"]  # Extract relevant weather data
         else:
             return None
+# /////////////////////////////////////  FETCH DATA //////////////////////////////////////////////////////
 
+
+# /////////////////////////////////////  TRANSFORM DATA //////////////////////////////////////////////////////
 
     # Convert dictionary to Pandas DataFrame
     # --------------------------------------------------------
@@ -528,24 +463,10 @@ def show_predict():
         for col, window, stat in rolling_configs:
             df[f"{col}_roll{window}h_{stat}"] = df[col].shift(1).rolling(window=window, min_periods=1).agg(stat).fillna(0.0)
 
-
-
-
-
-
-
         # Binary feature
         # -------------------
         df["rain_binary_lag1h"] = (df["rain_lag1h"] > 0.1).astype(int)
-
-
-
-
-
-
-
-
-        
+      
         # Feature configurations
         # -------------------
         feature_configs = {
@@ -571,17 +492,8 @@ def show_predict():
         df = df.dropna().reset_index(drop=True)
         print(df.shape)
 
-
-
-
-
-
-
-
-
-
-        # Drop each unwanted column explicitly
-        # df = df.drop('time', axis=1)
+        # Drop each unwanted column
+        # -------------------
         df = df.drop('rain_lag2h', axis=1)
         df = df.drop('rain_lag3h', axis=1)
         df = df.drop('rain_lag24h', axis=1)
@@ -606,14 +518,10 @@ def show_predict():
         print(df.shape)
 
         return df
-# ///////////////////////////////////////////////////////////////////////////////////////////
+# /////////////////////////////////////  TRANSFORM DATA //////////////////////////////////////////////////////
 
 
-
-
-
-# ///////////////////////////////////////////////////////////////////////////////////////////
-
+# //////////////////////////////////////        CLEAN DATAFRAME       /////////////////////////////////////////////////////
     # Cut undesired values
     def clean_dataFrame(df):
 
@@ -638,7 +546,7 @@ def show_predict():
         df_cleaned = df[df['time'] <= rounded_time]
 
         return df_cleaned
-# ///////////////////////////////////////////////////////////////////////////////////////////
+# //////////////////////////////////////        CLEAN DATAFRAME       /////////////////////////////////////////////////////
 
 
 # ///////////////////////////////////////////////////////////////////////////////////////////
@@ -655,16 +563,159 @@ def show_predict():
 # ///////////////////////////////////////////////////////////////////////////////////////////
 
 
+
+
+
+    # Paths (relative to this script)
+    # -----------------------------
+    BASE_DIR = os.path.dirname(__file__)
+    MODELS_DIR = os.path.join(BASE_DIR, "models")
+
+    cls_path = os.path.join(MODELS_DIR, "lstm_classifier.pth")
+    # reg_path = os.path.join(MODELS_DIR, "linear_regression_head.pth")
+    scaler_path = os.path.join(MODELS_DIR, "scaler.pkl")
+    best_params_path = os.path.join(MODELS_DIR, "lstm_classifier.pth")
+
+    # Define Models
+    # -----------------------------
+    class LSTMClassifier(nn.Module):
+        def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2):
+            super().__init__()
+            self.lstm = nn.LSTM(input_size, hidden_size, num_layers=num_layers, batch_first=True)
+            self.dropout = nn.Dropout(dropout)
+            self.fc = nn.Linear(hidden_size, 1)
+
+        def forward(self, x):
+            out, (hn, cn) = self.lstm(x)
+            last_hidden = out[:, -1, :]
+            out = self.dropout(last_hidden)
+            out = self.fc(out)
+            return out, last_hidden
+
+
+    class LinearRegressionHead(nn.Module):
+        def __init__(self, input_dim):
+            super().__init__()
+            self.fc = nn.Linear(input_dim, 1)
+        def forward(self, x):
+            return self.fc(x)
+
+    # Load Models
+    # -----------------------------
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    best_params = {"hidden_size": 64, "num_layers": 2, "dropout": 0.2, "seq_len": 24}
+    NUM_FEATURES = 19  # adjust for your city dataframe
+
+    cls_model = LSTMClassifier(NUM_FEATURES, best_params["hidden_size"], best_params["num_layers"], best_params["dropout"])
+    cls_model.load_state_dict(torch.load(cls_path, map_location=device))
+    cls_model.to(device)
+    cls_model.eval()
+
+    # reg_model = LinearRegressionHead(best_params["hidden_size"])
+    # reg_model.load_state_dict(torch.load(reg_path, map_location=device))
+    # reg_model.to(device)
+    # reg_model.eval()
+
+    # Load Scaler
+    # -----------------------------
+    scaler = joblib.load(scaler_path)
+
+    # Threshold (from training)
+    best_threshold = 0.47
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+# # /////////////////////////////////////  LOAD MODELS //////////////////////////////////////////////////////
+
+#     # LSTM Classifier Definition
+#     # --------------------------------------------------------
+#     class LSTMClassifier(nn.Module):
+#         def __init__(self, input_size, hidden_size=64, num_layers=2, dropout=0.2):
+#             super().__init__()
+#             self.lstm = nn.LSTM(input_size, hidden_size, num_layers=num_layers, batch_first=True)
+#             self.dropout = nn.Dropout(dropout)
+#             self.fc = nn.Linear(hidden_size, 1)
+
+#         def forward(self, x):
+#             out, (hn, cn) = self.lstm(x)
+#             last_hidden = out[:, -1, :]
+#             out = self.dropout(last_hidden)
+#             out = self.fc(out)
+#             return out, last_hidden
+
+#     # Regression Head (Linear)
+#     # --------------------------------------------------------
+#     class LinearRegressionHead(nn.Module):
+#         def __init__(self, input_dim):
+#             super().__init__()
+#             self.fc = nn.Linear(input_dim, 1)
+#         def forward(self, x):
+#             return self.fc(x)
+
+#     # Scaler
+#     # --------------------------------------------------------
+#     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+#     # Load LSTM classifier
+#     # --------------------------------------------------------
+#     best_params = {"hidden_size": 64, "num_layers": 2, "dropout": 0.2, "seq_len": 24}
+#     seq_len = best_params["seq_len"]
+#     NUM_FEATURES = 10  # set this to the number of features in your city dataframe
+
+#     cls_model = LSTMClassifier(
+#         input_size=NUM_FEATURES,
+#         hidden_size=best_params["hidden_size"],
+#         num_layers=best_params["num_layers"],
+#         dropout=best_params["dropout"]
+#     )
+#     # cls_model.load_state_dict(torch.load("lstm_classifier.pth", map_location=device))
+#     # cls_model.to(device)
+#     # cls_model.eval()
+
+#     # Load regression head
+#     reg_model = LinearRegressionHead(input_dim=best_params["hidden_size"])
+#     # reg_model.load_state_dict(torch.load("linear_regression_head.pth", map_location=device))
+#     reg_model.to(device)
+#     reg_model.eval()
+
+#     # Load scaler (must match training)
+#     scaler = StandardScaler()  # replace with your fitted scaler if you saved it
+
+#     # Set threshold (from training)
+#     best_threshold = 0.47  # Replace with your actual threshold
 # # ///////////////////////////////////////////////////////////////////////////////////////////
-#     # Function to make a prediction using the deep learning model
-#     def predict_weather(input_data):
-#         prediction = model.predict(input_data)
-#         return prediction[0][0]  # Assuming the model predicts a single output like temperature
 
 
-
-
-# ////////////////////////////////LAYOUT////////////////////////////////
+# ////////////////////////////////      LAYOUT      ////////////////////////////////
 
     with st.container(border=True):
         selected_city = st.selectbox("Select a city:", list(CITIES.keys()))
@@ -684,20 +735,31 @@ def show_predict():
         st.error("Failed to fetch weather data. Please try again.")
 
 
-    with st.container():
-        st.write(" ")       
+    # with st.container():
+    #     st.write(" OKOKOKOK")       
     st.divider() 
 
 
     # Prediction Button
     if df_weather is not None:
-        if st.button("🔮 Predict Weather"):
+        if st.button("Predict Weather"):
             # Extract only the necessary features for the model
             input_features = df_weather.iloc[-1].values.reshape(1, -1)  # Get last row as input
             prediction = predict_weather(input_features)
 
             # Display the prediction result
             st.success(f"🌡 Predicted Temperature: {prediction} °C")
+
+
+
+
+
+# # ///////////////////////////////////////////////////////////////////////////////////////////
+#     # Function to make a prediction using the deep learning model
+#     def predict_weather(input_data):
+#         prediction = model.predict(input_data)
+#         return prediction[0][0]  # Assuming the model predicts a single output like temperature
+
 
 
 # //////////////////////////////////////////////////////////////////////////////////////
