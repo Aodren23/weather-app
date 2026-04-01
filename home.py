@@ -7,6 +7,7 @@ from retry_requests import retry
 from datetime import datetime, timedelta, timezone
 from datetime import datetime
 import pytz
+import time
 
 # st.set_page_config(page_title="Deuterium", layout="wide")
 
@@ -43,10 +44,19 @@ def show_home():
     with st.container(border=True):
 
         col1, col2 = st.columns([3, 1], vertical_alignment="center")
-        animation_url = '''https://my.spline.design/rain-47b37a346f3d812f302028e764ef8ffe/'''
+        # premier marche
+        # animation_url = '''https://my.spline.design/rain-47b37a346f3d812f302028e764ef8ffe/'''
         
+        # animation_url = '''https://app.spline.design/file/710e93c1-1976-48d0-a841-9873ae424d37'''
+        animation_url = '''https://app.spline.design'''
+
         with col1:
             # components.iframe("https://my.spline.design/rain-47b37a346f3d812f302028e764ef8ffe/", 
+            # height=400)
+
+            # https://app.spline.design/file/710e93c1-1976-48d0-a841-9873ae424d37
+
+            # components.iframe("https://app.spline.design/file/710e93c1-1976-48d0-a841-9873ae424d37", 
             # height=400)
 
             st.markdown(
