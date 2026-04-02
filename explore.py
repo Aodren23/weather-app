@@ -64,9 +64,11 @@ for city in df_all["city"].unique():
 
 
 def show_explore():
+    st.title("Explore")
 
 # ----------------------------- MAPS -----------------------------
-    st.title("Maps")
+    st.header("Maps", divider="red")
+
     tab1, tab2, tab3 = st.tabs(["Brazzaville", "Pointe-Noire", "Dolisie"])
 
     # Define tab centers
@@ -105,7 +107,9 @@ def show_explore():
 
 
 # ----------------------------- CHARTS -----------------------------
-    st.title("Charts")
+    # st.title("Charts")
+    st.header("Charts", divider="red")
+
     tab4, tab5, tab6 = st.tabs(["Dataframe", "Rain", "Temperature"])
     
     with tab4:

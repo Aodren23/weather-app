@@ -16,7 +16,7 @@ import numpy as np
 import requests
 import pickle
 from datetime import datetime, timedelta, timezone
-
+import torch.nn.functional as F
 
 from sklearn.preprocessing import StandardScaler # Import StandardScaler
 import json
@@ -31,7 +31,6 @@ import pandas as pd
 import requests
 from datetime import datetime, timedelta
 import pytz
-
 
 
 CITIES = {
@@ -74,8 +73,145 @@ FINAL_COLUMNS = [
     "vapour_pressure_deficit",
 ]
 
+MODEL_FEATURES = [
+    "rain",
+    "temperature_2m_local",
+    "relative_humidity_2m_local",
+    "dew_point_2m_local",
+    "surface_pressure_local",
+    "cloud_cover_low_local",
+    "cloud_cover_mid_local",
+    "vapour_pressure_deficit_local",
+    "precip_max_upstream",
+    "temp_max_upstream",
+    "vpd_min_upstream",
+    "pressure_min_upstream",
+    "wind_speed_max_upstream",
+    "temp_max_upstream_6h",
+    "vpd_min_upstream_6h",
+    "precip_max_upstream_3h",
+    "pressure_drop_3h",
+    "trigger_flag",
+    "hour_sin",
+    "hour_cos",
+    "month_sin",
+    "month_cos",
+    "rainy_season",
+    "wind_x_10m",
+    "wind_y_10m"
+]
+
+MODEL_PATH = "JModel/final_model_weights.pth"
+SCALER_PATH = "JModel/scaler.joblib"
+
+SEQ_LEN = 3
+VAL_THRESHOLD = 0.7578694224357605
+DEVICE = "cpu"
+
+class AttentionPooling(nn.Module):
+    def __init__(self, hidden_dim):
+        super().__init__()
+        self.attn = nn.Linear(hidden_dim, 1)
+
+    def forward(self, rnn_out):
+        w = self.attn(rnn_out).squeeze(-1)   # [B,T]
+        w = torch.softmax(w, dim=1)
+        context = torch.sum(rnn_out * w.unsqueeze(-1), dim=1)
+        return context, w
 
 
+class DualHeadRNN(nn.Module):
+    def __init__(self, input_dim, hidden_dim=256, num_layers=1, dropout=0.2605557533181882, rnn_type="LSTM"):
+        super().__init__()
+        self.rnn_type = rnn_type.upper()
+        RNN = nn.GRU if self.rnn_type == "GRU" else nn.LSTM
+
+        self.rnn = RNN(
+            input_size=input_dim,
+            hidden_size=hidden_dim,
+            num_layers=num_layers,
+            batch_first=True,
+            dropout=dropout if num_layers > 1 else 0.0,
+            bidirectional=False
+        )
+
+        self.attn = AttentionPooling(hidden_dim)
+
+        self.cls_head = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim // 2),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim // 2, 1)
+        )
+
+        self.reg_head = nn.Sequential(
+            nn.Linear(hidden_dim, hidden_dim // 2),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim // 2, 1)
+        )
+
+    def forward(self, x):
+        rnn_out, _ = self.rnn(x)
+        context, attn_w = self.attn(rnn_out)
+
+        logits = self.cls_head(context).squeeze(-1)
+        amount = F.softplus(self.reg_head(context).squeeze(-1))
+
+        return logits, amount, attn_w
+
+
+@st.cache_resource
+def load_scaler():
+    return joblib.load(SCALER_PATH)
+
+
+@st.cache_resource
+def load_model():
+    model = DualHeadRNN(
+        input_dim=len(MODEL_FEATURES),
+        hidden_dim=256,
+        num_layers=1,
+        dropout=0.2605557533181882,
+        rnn_type="LSTM",
+    )
+    state_dict = torch.load(MODEL_PATH, map_location=DEVICE)
+    model.load_state_dict(state_dict)
+    model.to(DEVICE)
+    model.eval()
+    return model
+
+
+def build_prediction_input(final_df, feature_list, seq_len=3):
+    if final_df is None or final_df.empty:
+        raise ValueError("No engineered data available.")
+    if len(final_df) < seq_len:
+        raise ValueError(f"Need at least {seq_len} rows for prediction.")
+
+    x_df = final_df.tail(seq_len)[feature_list].copy()
+    x = x_df.values.astype(np.float32)     # (3, 25)
+    x = np.expand_dims(x, axis=0)          # (1, 3, 25)
+    return x, x_df
+
+
+def scale_sequence(x, scaler):
+    original_shape = x.shape               # (1, 3, 25)
+    x_2d = x.reshape(-1, x.shape[-1])      # (3, 25)
+    x_scaled = scaler.transform(x_2d)
+    x_scaled = x_scaled.reshape(original_shape)
+    return x_scaled
+
+
+def run_model_prediction(model, x_scaled, device="cpu"):
+    x_tensor = torch.tensor(x_scaled, dtype=torch.float32).to(device)
+
+    with torch.no_grad():
+        logits, amount, attn_w = model(x_tensor)
+        prob = torch.sigmoid(logits).item()
+        rain_amount = amount.item()
+        attn_weights = attn_w.squeeze(0).cpu().numpy()
+
+    return prob, rain_amount, attn_weights
 
 
 # --------------------------- Build Grid ---------------------------
@@ -303,21 +439,53 @@ def build_final_features(df_wide, target_id, cell_map):
     df["month_cos"] = np.cos(2*np.pi*df["time"].dt.month/12)
     df["rainy_season"] = df["time"].dt.month.isin([3,4,10,11]).astype(int)
 
+    # Wind decomposition from local wind speed + direction
+    df["wind_x_10m"] = df["wind_speed_10m_local"] * np.cos(np.deg2rad(df["wind_direction_10m_local"]))
+    df["wind_y_10m"] = df["wind_speed_10m_local"] * np.sin(np.deg2rad(df["wind_direction_10m_local"]))
+
     df["rain"] = df["precipitation_local"]
 
-    features = [
-        "precipitation_local","temperature_2m_local","relative_humidity_2m_local",
-        "dew_point_2m_local","surface_pressure_local","wind_speed_10m_local",
-        "wind_direction_10m_local","cloud_cover_low_local","cloud_cover_mid_local",
-        "vapour_pressure_deficit_local",
-        "precip_max_upstream","temp_max_upstream","vpd_min_upstream",
-        "pressure_min_upstream","wind_speed_max_upstream",
-        "temp_max_upstream_6h","vpd_min_upstream_6h","precip_max_upstream_3h",
-        "pressure_drop_3h",
-        "trigger_flag","hour_sin","hour_cos","month_sin","month_cos","rainy_season"
-    ]
+    # features = [
+    #     "precipitation_local","temperature_2m_local","relative_humidity_2m_local",
+    #     "dew_point_2m_local","surface_pressure_local","wind_speed_10m_local",
+    #     "wind_direction_10m_local","cloud_cover_low_local","cloud_cover_mid_local",
+    #     "vapour_pressure_deficit_local",
+    #     "precip_max_upstream","temp_max_upstream","vpd_min_upstream",
+    #     "pressure_min_upstream","wind_speed_max_upstream",
+    #     "temp_max_upstream_6h","vpd_min_upstream_6h","precip_max_upstream_3h",
+    #     "pressure_drop_3h",
+    #     "trigger_flag","hour_sin","hour_cos","month_sin","month_cos","rainy_season"
+    # ]
 
-    final = df[["time","rain"] + features].dropna().reset_index(drop=True)
+    features = [
+    "rain",
+    "temperature_2m_local",
+    "relative_humidity_2m_local",
+    "dew_point_2m_local",
+    "surface_pressure_local",
+    "cloud_cover_low_local",
+    "cloud_cover_mid_local",
+    "vapour_pressure_deficit_local",
+    "precip_max_upstream",
+    "temp_max_upstream",
+    "vpd_min_upstream",
+    "pressure_min_upstream",
+    "wind_speed_max_upstream",
+    "temp_max_upstream_6h",
+    "vpd_min_upstream_6h",
+    "precip_max_upstream_3h",
+    "pressure_drop_3h",
+    "trigger_flag",
+    "hour_sin",
+    "hour_cos",
+    "month_sin",
+    "month_cos",
+    "rainy_season",
+    "wind_x_10m",
+    "wind_y_10m"
+]
+
+    final = df[["time"] + features].dropna().reset_index(drop=True)
 
     return final, features
 
@@ -327,7 +495,25 @@ def build_final_features(df_wide, target_id, cell_map):
 # ------------------------------------------------------------------
 
 def show_predict():
-    st.title("Rain Prediction")
+    
+    st.title("Predict")
+
+    if "final" not in st.session_state:
+        st.session_state.final = None
+    if "model_features" not in st.session_state:
+        st.session_state.model_features = None
+    if "selected_city" not in st.session_state:
+        st.session_state.selected_city = None
+        st.title("Rain Prediction")
+
+    expander = st.expander("See explanation")
+    expander.write('''
+        To generate a prediction, the app first needs to collect and process recent weather data. 
+        Click **'Get upstream grid data'** to load the necessary information 
+        used by the model. Once this step is completed, the prediction button will be enabled."
+    ''')
+    st.divider()
+
 
     city = st.selectbox("Choose a city", list(CITIES.keys()))
 
@@ -385,6 +571,10 @@ def show_predict():
                 cell_map
             )
 
+            st.session_state.final = final
+            st.session_state.model_features = MODEL_FEATURES
+            st.session_state.selected_city = city
+
             status.success("✅ Data ready!")
 
             # -----------------------------
@@ -415,10 +605,63 @@ def show_predict():
             st.write(f"Brazzaville rounded time used: {rounded_time}")
             st.write(f"Latest available time after filtering: {latest_time}")
 
+            st.write("Final columns:", list(final.columns))
+            # st.write(len(features))
+            # st.write(features)
+            # st.write(final.tail(3)[features])
+
         except Exception as e:
             status.error("❌ Failed to fetch data")
             st.error(f"Error: {e}")
 
+        st.markdown("---")
+
+    if st.session_state.final is None:
+        st.info("Fetch upstream grid data first to enable prediction.")
+
+    predict_disabled = st.session_state.final is None
+
+    if st.button("Predict rain", disabled=predict_disabled):
+        try:
+            final_df = st.session_state.final
+            feature_list = st.session_state.model_features
+
+            if final_df is None:
+                st.warning("Please fetch data first.")
+                return
+
+            with st.spinner("Preparing prediction input..."):
+                x, x_df = build_prediction_input(final_df, feature_list, seq_len=SEQ_LEN)
+
+                scaler = load_scaler()
+                x_scaled = scale_sequence(x, scaler)
+
+                model = load_model()
+                prob, rain_amount, attn_weights = run_model_prediction(model, x_scaled, device=DEVICE)
+
+            is_rain = prob >= VAL_THRESHOLD
+
+            st.success("Prediction complete.")
+
+            st.subheader("Input used for prediction")
+            st.dataframe(x_df, use_container_width=True)
+
+            st.subheader("Prediction result")
+            st.write(f"City: {st.session_state.selected_city}")
+            st.write(f"Rain probability: {prob:.3f}")
+            st.write(f"Decision threshold: {VAL_THRESHOLD:.3f}")
+            st.write(f"Rain predicted: {'Yes' if is_rain else 'No'}")
+            st.write(f"Predicted rain amount: {rain_amount:.3f} mm")
+
+            st.subheader("Attention weights across the 3 timesteps")
+            attn_df = {
+                "timestep": [1, 2, 3],
+                "attention_weight": attn_weights.tolist()
+            }
+            st.dataframe(attn_df, use_container_width=True)
+
+        except Exception as e:
+            st.error(f"Prediction failed: {e}")
 
 
 
