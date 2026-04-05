@@ -1,5 +1,5 @@
 import streamlit as st
-st.set_page_config(page_title="Deuterium", layout="wide")
+# st.set_page_config(page_title="Deuterium", layout="wide")
 from streamlit_option_menu import option_menu
 from predict import show_predict
 from explore import show_explore
